@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from "react";
-import { Image, Sparkles, Loader2, Trash2, Edit2, Check, X, AlertCircle, Maximize2, ExternalLink, Shield, User, Info, Key, LogIn, LogOut, Eye, EyeOff } from "lucide-react";
+import { Image, Sparkles, Loader2, Trash2, Edit2, Check, X, AlertCircle, Maximize2, ExternalLink, Shield, User, Info } from "lucide-react";
 import { HighlightItem, CharacterItem, HeroCharacter } from "../types";
 import { motion, AnimatePresence } from "motion/react";
-import { AiAccountModal } from "./AiAccountModal";
 
 interface HighlightSectionProps {
   highlights: HighlightItem[];
@@ -40,31 +39,13 @@ export function HighlightSection({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [paidKeyNotice, setPaidKeyNotice] = useState<boolean>(false);
   
-  // Separate AI Account Login state
-  const [customAiKey, setCustomAiKey] = useState<string>(() => {
-    try {
-      return localStorage.getItem("dma_custom_ai_key") || "";
-    } catch {
-      return "";
-    }
-  });
-  const [showAiAccountModal, setShowAiAccountModal] = useState(false);
-  const [keyInput, setKeyInput] = useState("");
-  const [showKeyText, setShowKeyText] = useState(false);
-  const [verifyingKey, setVerifyingKey] = useState(false);
-  const [keyVerifyMessage, setKeyVerifyMessage] = useState<{ success: boolean; text: string } | null>(null);
-
-  // Sync AI account state across windows and storage events
+  // Clear any legacy custom key from local storage on mount
   useEffect(() => {
-    const handleStorage = () => {
-      try {
-        setCustomAiKey(localStorage.getItem("dma_custom_ai_key") || "");
-      } catch {
-        // ignore
-      }
-    };
-    window.addEventListener("storage", handleStorage);
-    return () => window.removeEventListener("storage", handleStorage);
+    try {
+      localStorage.removeItem("dma_custom_ai_key");
+    } catch {
+      // ignore
+    }
   }, []);
 
   // Manual picture fields
@@ -78,45 +59,6 @@ export function HighlightSection({
 
   // Lightbox overlay & new window state
   const [lightboxImage, setLightboxImage] = useState<{ imageUrl: string; caption: string } | null>(null);
-
-  // Action: Verify and save separate AI Account key
-  async function handleVerifyAndSaveKey() {
-    if (!keyInput.trim()) {
-      setKeyVerifyMessage({ success: false, text: "Please enter an API key to connect your account." });
-      return;
-    }
-    setVerifyingKey(true);
-    setKeyVerifyMessage(null);
-    try {
-      const res = await fetch("/api/verify-ai-account", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ apiKey: keyInput.trim() }),
-      });
-      const data = await res.json();
-      if (res.ok && data.valid) {
-        localStorage.setItem("dma_custom_ai_key", keyInput.trim());
-        setCustomAiKey(keyInput.trim());
-        setKeyVerifyMessage({ success: true, text: "✓ AI Account verified and linked! 1K Photorealistic generation is now active." });
-      } else {
-        setKeyVerifyMessage({ success: false, text: data.error || "Failed to verify key with AI service." });
-      }
-    } catch (e: any) {
-      setKeyVerifyMessage({ success: false, text: e.message || "Failed to connect to verification server." });
-    } finally {
-      setVerifyingKey(false);
-    }
-  }
-
-  // Action: Disconnect separate AI Account key
-  function handleDisconnectKey() {
-    try {
-      localStorage.removeItem("dma_custom_ai_key");
-    } catch {}
-    setCustomAiKey("");
-    setKeyInput("");
-    setKeyVerifyMessage({ success: true, text: "Disconnected. Reverted to default app account." });
-  }
 
   const openImageFullSize = (imageUrl: string, caption: string) => {
     // 1. Try opening image directly in a new window/tab
@@ -159,14 +101,9 @@ export function HighlightSection({
     setPaidKeyNotice(false);
 
     try {
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (customAiKey.trim()) {
-        headers["x-custom-ai-key"] = customAiKey.trim();
-      }
-
       const res = await fetch("/api/generate-continuity-illustration", {
         method: "POST",
-        headers,
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: sessionTitle || "",
           summary: sessionSummary || "",
@@ -228,14 +165,9 @@ export function HighlightSection({
     setGenerating(true);
     setErrorMsg(null);
     try {
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (customAiKey.trim()) {
-        headers["x-custom-ai-key"] = customAiKey.trim();
-      }
-
       const res = await fetch("/api/generate-highlight", {
         method: "POST",
-        headers,
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ promptString: prompt }),
       });
 
@@ -310,22 +242,15 @@ export function HighlightSection({
           </h3>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowAiAccountModal(true)}
-            className={`font-mono text-[10px] px-2.5 py-1 rounded border flex items-center gap-1.5 transition cursor-pointer ${
-              customAiKey
-                ? "bg-emerald-950/60 text-emerald-400 border-emerald-500/40 hover:bg-emerald-900/60"
-                : "bg-zinc-850 text-zinc-300 border-zinc-700 hover:border-amber-500/40 hover:text-amber-300"
-            }`}
-            id="btn-open-ai-account-modal"
-            title="Log into your separate AI account to enable 1K photorealistic concept art"
+          <span
+            className="font-mono text-[10px] px-2.5 py-1 rounded border flex items-center gap-1.5 bg-zinc-850 text-zinc-300 border-zinc-750"
+            title="Connected via your Google AI Studio account"
           >
-            <Key className="w-3 h-3 text-amber-400" />
-            <span>{customAiKey ? "AI Account: Linked ✓" : "Log In to AI Account"}</span>
-          </button>
+            <Sparkles className="w-3 h-3 text-amber-400" />
+            <span>AI Studio Free Tier</span>
+          </span>
           <span className="font-mono text-[10px] bg-red-500/10 text-red-500 border border-red-500/30 px-2 py-0.5 rounded uppercase hidden sm:inline-block">
-            Imagen Forge
+            Chronicle Forge
           </span>
         </div>
       </div>
@@ -345,14 +270,10 @@ export function HighlightSection({
                   📜 CONTINUITY-AWARE INKPORTAL
                 </span>
                 <span className="text-zinc-600 font-mono text-[9px]">•</span>
-                <button
-                  type="button"
-                  onClick={() => setShowAiAccountModal(true)}
-                  className="text-[9px] font-mono text-amber-400/90 hover:text-amber-300 hover:underline flex items-center gap-1 cursor-pointer"
-                >
-                  <Key className="w-2.5 h-2.5" />
-                  <span>{customAiKey ? "Using Personal AI Account (1K Art)" : "Using Default Key (Click to Log In)"}</span>
-                </button>
+                <span className="text-[9px] font-mono text-amber-400/90 flex items-center gap-1">
+                  <Sparkles className="w-2.5 h-2.5" />
+                  <span>Personal Free Account</span>
+                </span>
               </div>
               <h4 className="text-xs font-semibold font-fantasy text-zinc-200 tracking-wider">
                 AUTO-CHRONICLE SESSION SCENE
@@ -378,28 +299,6 @@ export function HighlightSection({
                   <span>Forge Chronicle Art</span>
                 </>
               )}
-            </button>
-          </div>
-
-          {/* Dedicated AI Account Option Bar for Chronicle Art */}
-          <div className="relative z-10 pt-2 border-t border-amber-500/15 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] bg-zinc-950/70 p-2.5 rounded-md border border-zinc-850">
-            <div className="flex items-center gap-2">
-              <Key className={`w-3.5 h-3.5 shrink-0 ${customAiKey ? "text-emerald-400" : "text-amber-400"}`} />
-              <div className="leading-snug">
-                <span className="text-zinc-400 font-medium">Generation AI Account: </span>
-                <span className={customAiKey ? "text-emerald-400 font-bold" : "text-amber-300/90 font-medium"}>
-                  {customAiKey ? "Personal AI Account Active (1K Concept Art)" : "App Default Shared Key (Free Tier Quota)"}
-                </span>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowAiAccountModal(true)}
-              className="px-2.5 py-1 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 rounded text-[10px] font-mono flex items-center gap-1.5 transition cursor-pointer self-start sm:self-auto whitespace-nowrap"
-              id="btn-chronicle-ai-account-option"
-            >
-              <LogIn className="w-3 h-3" />
-              <span>{customAiKey ? "Manage / Switch AI Account" : "Log In to Separate AI Account"}</span>
             </button>
           </div>
         </div>
@@ -454,16 +353,7 @@ export function HighlightSection({
             </div>
           </div>
           
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-amber-500/15">
-            <button
-              type="button"
-              onClick={() => setShowAiAccountModal(true)}
-              className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold rounded text-[11px] flex items-center gap-1.5 transition cursor-pointer shadow"
-              id="btn-error-login-ai-account"
-            >
-              <LogIn className="w-3.5 h-3.5" />
-              <span>Log In to Your Separate AI Account</span>
-            </button>
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-1 border-t border-amber-500/15">
             <button
               onClick={() => setShowManualAdder(!showManualAdder)}
               type="button"
@@ -525,25 +415,14 @@ export function HighlightSection({
 
         {/* Optional Notice when key operates with vector continuity masterwork */}
         {paidKeyNotice && (
-          <div className="p-3 bg-amber-950/30 border border-amber-500/30 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-200">
+          <div className="p-3 bg-amber-950/30 border border-amber-500/30 rounded-lg flex items-center justify-between gap-3 text-xs text-amber-200">
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
-              <span>Masterpiece vector chronicle forged with full episode theme &amp; character continuity! Log into your separate AI account below to unlock 1K photorealistic concept art.</span>
+              <span>Masterpiece chronicle art forged with full episode theme &amp; character continuity!</span>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setShowAiAccountModal(true)}
-                className="px-2.5 py-1 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold rounded text-[11px] flex items-center gap-1.5 transition cursor-pointer"
-                id="btn-notice-ai-login"
-              >
-                <LogIn className="w-3 h-3" />
-                <span>Log In to AI Account</span>
-              </button>
-              <button onClick={() => setPaidKeyNotice(false)} className="text-zinc-400 hover:text-white p-1">
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            <button onClick={() => setPaidKeyNotice(false)} className="text-zinc-400 hover:text-white p-1">
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
         )}
 
@@ -824,12 +703,6 @@ export function HighlightSection({
           )}
         </AnimatePresence>
 
-        {/* SEPARATE AI ACCOUNT LOGIN MODAL */}
-        <AiAccountModal
-          isOpen={showAiAccountModal}
-          onClose={() => setShowAiAccountModal(false)}
-          onAccountChange={(newKey) => setCustomAiKey(newKey)}
-        />
     </div>
   );
 }

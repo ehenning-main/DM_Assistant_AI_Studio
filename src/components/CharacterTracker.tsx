@@ -859,6 +859,7 @@ export function CharacterTracker({
                 className="w-full bg-zinc-900 border border-zinc-800 rounded px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-red-500 font-sans cursor-pointer"
               >
                 <option value="NPC Ally">🛡️ NPC Ally</option>
+                <option value="Enemy">🗡️ Enemy</option>
                 <option value="Boss Villain">💀 Boss Villain</option>
                 <option value="Quest Giver">📜 Quest Giver</option>
                 <option value="Shopkeeper">🪙 Shopkeeper</option>
@@ -1056,6 +1057,7 @@ export function CharacterTracker({
                 className="w-full bg-zinc-900 border border-zinc-800 rounded px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-red-500 font-sans cursor-pointer"
               >
                 <option value="NPC Ally">🛡️ NPC Ally</option>
+                <option value="Enemy">🗡️ Enemy</option>
                 <option value="Boss Villain">💀 Boss Villain</option>
                 <option value="Quest Giver">📜 Quest Giver</option>
                 <option value="Shopkeeper">🪙 Shopkeeper</option>
@@ -1195,6 +1197,7 @@ export function CharacterTracker({
                   className="w-full bg-zinc-900 border border-zinc-800 rounded px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-amber-500 font-sans cursor-pointer"
                 >
                   <option value="NPC Ally">🛡️ NPC Ally</option>
+                  <option value="Enemy">🗡️ Enemy</option>
                   <option value="Boss Villain">💀 Boss Villain</option>
                   <option value="Quest Giver">📜 Quest Giver</option>
                   <option value="Shopkeeper">🪙 Shopkeeper</option>
