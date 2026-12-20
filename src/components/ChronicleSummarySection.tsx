@@ -13,6 +13,7 @@ import {
   RotateCcw,
   BookOpen,
   Shield,
+  AlertCircle,
 } from "lucide-react";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { CanonConflictAdjudicator } from "./CanonConflictAdjudicator";
@@ -31,6 +32,8 @@ interface ChronicleSummarySectionProps {
   onResetSummary: () => void;
   onSaveSummary: (updatedSummary: string) => Promise<void>;
   onEstablishCanon?: (decreeText: string) => Promise<void>;
+  summaryError?: string | null;
+  onDismissSummaryError?: () => void;
 }
 
 export function ChronicleSummarySection({
@@ -42,6 +45,8 @@ export function ChronicleSummarySection({
   onResetSummary,
   onSaveSummary,
   onEstablishCanon,
+  summaryError,
+  onDismissSummaryError,
 }: ChronicleSummarySectionProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [editedContent, setEditedContent] = useState(summary || "");
@@ -239,6 +244,29 @@ export function ChronicleSummarySection({
           )}
         </div>
       </div>
+
+      {summaryError && (
+        <div
+          id="chronicle-summary-error"
+          role="alert"
+          className="mb-4 p-3.5 bg-red-950/35 border border-red-900/60 rounded-lg text-xs text-red-200 flex items-start justify-between gap-3"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+            <span>{summaryError}</span>
+          </div>
+          {onDismissSummaryError && (
+            <button
+              type="button"
+              onClick={onDismissSummaryError}
+              className="text-red-300 hover:text-white cursor-pointer shrink-0"
+              aria-label="Dismiss summary error"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* EDIT MODE AREA */}
       {isEditing ? (
@@ -504,22 +532,29 @@ export function ChronicleSummarySection({
                         Use the AI Chronological Synthesis above to auto-compile session notes, or manually write and customize your own summary notes.
                       </p>
                     </div>
-                    <div className="flex items-center justify-center gap-3 pt-2">
-                      <button
-                        onClick={onGenerateSummary}
-                        disabled={summarizing}
-                        className="px-4 py-2 bg-red-500 hover:bg-red-600 disabled:bg-zinc-800 text-zinc-950 font-sans font-bold text-xs rounded transition flex items-center gap-1.5 cursor-pointer shadow"
-                      >
-                        <Sparkles className="w-3.5 h-3.5 fill-zinc-950" />
-                        <span>Compile with AI</span>
-                      </button>
-                      <button
-                        onClick={handleStartEditing}
-                        className="px-4 py-2 bg-zinc-800 hover:bg-zinc-750 border border-zinc-700 text-zinc-200 font-sans font-semibold text-xs rounded transition flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Edit3 className="w-3.5 h-3.5 text-amber-400" />
-                        <span>Write Custom Summary</span>
-                      </button>
+                    <div className="flex flex-col items-center justify-center gap-2 pt-2">
+                      <div className="flex items-center justify-center gap-3">
+                        <button
+                          onClick={onGenerateSummary}
+                          disabled={summarizing}
+                          className="px-4 py-2 bg-red-500 hover:bg-red-600 disabled:bg-zinc-800 text-zinc-950 font-sans font-bold text-xs rounded transition flex items-center gap-1.5 cursor-pointer shadow"
+                          id="btn-compile-summary-empty"
+                          title="Synthesizes narrative using your personal Google AI Studio free tier (gemini-4-hydrogen)"
+                        >
+                          <Sparkles className="w-3.5 h-3.5 fill-zinc-950" />
+                          <span>Compile with AI</span>
+                        </button>
+                        <button
+                          onClick={handleStartEditing}
+                          className="px-4 py-2 bg-zinc-800 hover:bg-zinc-750 border border-zinc-700 text-zinc-200 font-sans font-semibold text-xs rounded transition flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5 text-amber-400" />
+                          <span>Write Custom Summary</span>
+                        </button>
+                      </div>
+                      <span className="text-[10px] font-mono text-zinc-500">
+                        Personal Free Tier (gemini-4-hydrogen) • No prepayment credits required
+                      </span>
                     </div>
                   </div>
                 )}

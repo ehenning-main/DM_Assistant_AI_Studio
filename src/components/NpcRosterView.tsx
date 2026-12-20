@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertCircle,
@@ -7,26 +7,34 @@ import {
   Check,
   ChevronRight,
   Compass,
+  Crop,
   Edit,
   GitFork,
   GitMerge,
   HeartHandshake,
   HelpCircle,
+  ImagePlus,
+  LayoutGrid,
   Link2,
+  List,
   Loader2,
   MapPin,
   Network,
   Plus,
+  RotateCcw,
   Search,
   Shield,
   Skull,
   Sparkles,
   Swords,
   Trash2,
+  Upload,
   User,
   UserPlus,
   Users,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import {
   Campaign,
@@ -87,6 +95,18 @@ const NPC_RELATION_PRESETS = [
   "Trade Partner",
   "Secret Contact",
   "Nemesis",
+];
+
+const NPC_ROLE_ARCHETYPE_PRESETS = [
+  "NPC Ally",
+  "Enemy",
+  "Boss Villain",
+  "Quest Giver",
+  "Shopkeeper",
+  "Guildmaster",
+  "Informant",
+  "Rival",
+  "Faction Leader",
 ];
 
 function getStatusMeta(status: string): {
@@ -177,6 +197,169 @@ function getStandingMeta(standing: string): {
   return { textClass: "text-zinc-300", strokeHex: "#a1a1aa" };
 }
 
+function getNpcInitials(name: string): string {
+  const parts = (name || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] || ""}${parts[parts.length - 1][0] || ""}`.toUpperCase();
+}
+
+type CropAspect = "square" | "card";
+
+const CROP_PRESETS: Record<
+  CropAspect,
+  { label: string; frameW: number; frameH: number; outW: number; outH: number }
+> = {
+  square: { label: "Square (1:1)", frameW: 280, frameH: 280, outW: 384, outH: 384 },
+  card: { label: "Card (4:3)", frameW: 320, frameH: 240, outW: 480, outH: 360 },
+};
+
+async function readImageFileAsDataUrl(file: File): Promise<string> {
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
+    reader.onerror = () => reject(new Error("Could not read selected image file."));
+    reader.readAsDataURL(file);
+  });
+
+  if (!rawDataUrl) throw new Error("Empty image file.");
+  return rawDataUrl;
+}
+
+function computeCropGeometry(
+  naturalW: number,
+  naturalH: number,
+  frameW: number,
+  frameH: number,
+  zoom: number,
+  offsetX: number,
+  offsetY: number
+) {
+  const safeW = Math.max(1, naturalW);
+  const safeH = Math.max(1, naturalH);
+  const baseScale = Math.max(frameW / safeW, frameH / safeH);
+  const scale = baseScale * Math.max(1, zoom);
+  const dispW = safeW * scale;
+  const dispH = safeH * scale;
+  const maxX = Math.max(0, (dispW - frameW) / 2);
+  const maxY = Math.max(0, (dispH - frameH) / 2);
+  const clampedX = Math.min(maxX, Math.max(-maxX, offsetX));
+  const clampedY = Math.min(maxY, Math.max(-maxY, offsetY));
+  return {
+    dispW,
+    dispH,
+    maxX,
+    maxY,
+    offsetX: clampedX,
+    offsetY: clampedY,
+  };
+}
+
+async function renderCroppedPortraitDataUrl(params: {
+  sourceUrl: string;
+  frameW: number;
+  frameH: number;
+  outW: number;
+  outH: number;
+  zoom: number;
+  offsetX: number;
+  offsetY: number;
+}): Promise<string> {
+  const { sourceUrl, frameW, frameH, outW, outH, zoom, offsetX, offsetY } = params;
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    if (!sourceUrl.startsWith("data:")) {
+      el.crossOrigin = "anonymous";
+    }
+    el.onload = () => resolve(el);
+    el.onerror = () =>
+      reject(
+        new Error(
+          "Unable to load this image for cropping. Try uploading a local image file instead."
+        )
+      );
+    el.src = sourceUrl;
+  });
+
+  const naturalW = img.naturalWidth || img.width;
+  const naturalH = img.naturalHeight || img.height;
+  if (!naturalW || !naturalH) {
+    throw new Error("Selected image has invalid dimensions.");
+  }
+
+  const geom = computeCropGeometry(naturalW, naturalH, frameW, frameH, zoom, offsetX, offsetY);
+  const canvas = document.createElement("canvas");
+  canvas.width = outW;
+  canvas.height = outH;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    throw new Error("Canvas image processing is unavailable in this browser.");
+  }
+
+  ctx.fillStyle = "#09090b";
+  ctx.fillRect(0, 0, outW, outH);
+
+  const outScale = outW / frameW;
+  const dx = ((frameW - geom.dispW) / 2 + geom.offsetX) * outScale;
+  const dy = ((frameH - geom.dispH) / 2 + geom.offsetY) * outScale;
+  const dw = geom.dispW * outScale;
+  const dh = geom.dispH * outScale;
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(img, dx, dy, dw, dh);
+
+  try {
+    return canvas.toDataURL("image/jpeg", 0.86);
+  } catch {
+    throw new Error(
+      "This external image blocks pixel cropping due to cross-origin restrictions. Use Upload / Replace Image to crop a local file."
+    );
+  }
+}
+
+function NpcPortrait({
+  name,
+  imageUrl,
+  className = "w-10 h-10 rounded-md",
+  textClassName = "text-xs",
+}: {
+  name: string;
+  imageUrl?: string;
+  className?: string;
+  textClassName?: string;
+}) {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [imageUrl]);
+
+  if (imageUrl && !imgFailed) {
+    return (
+      <img
+        src={imageUrl}
+        alt={name}
+        referrerPolicy="no-referrer"
+        onError={() => setImgFailed(true)}
+        className={`object-cover bg-zinc-900 border border-zinc-800 shrink-0 ${className}`}
+      />
+    );
+  }
+
+  return (
+    <div
+      className={`bg-zinc-900 border border-zinc-800 flex items-center justify-center font-fantasy font-bold text-zinc-400 select-none shrink-0 ${className} ${textClassName}`}
+      aria-label={`${name} portrait placeholder`}
+    >
+      {getNpcInitials(name)}
+    </div>
+  );
+}
+
 export function NpcRosterView({
   campaign,
   campaignSessions,
@@ -191,6 +374,7 @@ export function NpcRosterView({
 
   // View & Filter state
   const [viewMode, setViewMode] = useState<"dossier" | "web">("dossier");
+  const [directoryLayout, setDirectoryLayout] = useState<"list" | "grid">("list");
   const [sessionScope, setSessionScope] = useState<"all" | "prior">("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -205,6 +389,17 @@ export function NpcRosterView({
   const [analyzeSuccess, setAnalyzeSuccess] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  // Quick image attachment ref for selected dossier NPC
+  const quickImageInputRef = useRef<HTMLInputElement | null>(null);
+  const cropReplaceInputRef = useRef<HTMLInputElement | null>(null);
+  const cropDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origOffsetX: number;
+    origOffsetY: number;
+  } | null>(null);
+
   // Add / Edit NPC Modal
   const [showNpcModal, setShowNpcModal] = useState(false);
   const [editingNpcKey, setEditingNpcKey] = useState<string | null>(null);
@@ -216,6 +411,20 @@ export function NpcRosterView({
   const [formLocation, setFormLocation] = useState("");
   const [formStanding, setFormStanding] = useState<string>("Neutral");
   const [formStandingSummary, setFormStandingSummary] = useState("");
+  const [formImageUrl, setFormImageUrl] = useState("");
+  const [imageUploadBusy, setImageUploadBusy] = useState(false);
+  const [imageUploadError, setImageUploadError] = useState<string | null>(null);
+
+  // Frame & Crop Portrait Modal
+  const [showCropModal, setShowCropModal] = useState(false);
+  const [cropTargetMode, setCropTargetMode] = useState<"dossier" | "modal">("dossier");
+  const [cropSourceUrl, setCropSourceUrl] = useState("");
+  const [cropNaturalSize, setCropNaturalSize] = useState<{ w: number; h: number } | null>(null);
+  const [cropAspect, setCropAspect] = useState<CropAspect>("square");
+  const [cropZoom, setCropZoom] = useState(1);
+  const [cropOffset, setCropOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [cropBusy, setCropBusy] = useState(false);
+  const [cropError, setCropError] = useState<string | null>(null);
 
   // Merge Duplicate NPCs Modal
   const [showMergeModal, setShowMergeModal] = useState(false);
@@ -378,6 +587,8 @@ export function NpcRosterView({
     setFormLocation("");
     setFormStanding("Neutral");
     setFormStandingSummary("");
+    setFormImageUrl("");
+    setImageUploadError(null);
     setShowNpcModal(true);
   }
 
@@ -391,7 +602,158 @@ export function NpcRosterView({
     setFormLocation(npc.lastKnownLocation || "");
     setFormStanding(npc.partyStanding || "Neutral");
     setFormStandingSummary(npc.partyRelationshipSummary || "");
+    setFormImageUrl(npc.imageUrl || "");
+    setImageUploadError(null);
     setShowNpcModal(true);
+  }
+
+  function openCropModalWithSource(
+    sourceUrl: string,
+    targetMode: "dossier" | "modal",
+    preferredAspect?: CropAspect
+  ) {
+    setCropTargetMode(targetMode);
+    setCropSourceUrl(sourceUrl);
+    setCropNaturalSize(null);
+    setCropAspect(preferredAspect || (directoryLayout === "grid" ? "card" : "square"));
+    setCropZoom(1);
+    setCropOffset({ x: 0, y: 0 });
+    setCropError(null);
+    setShowCropModal(true);
+  }
+
+  async function handleModalImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setImageUploadError("Please choose an image file (PNG, JPG, WebP, or GIF).");
+      return;
+    }
+    setImageUploadBusy(true);
+    setImageUploadError(null);
+    try {
+      const dataUrl = await readImageFileAsDataUrl(file);
+      openCropModalWithSource(dataUrl, "modal");
+    } catch (err: any) {
+      setImageUploadError(err?.message || "Failed to load selected image.");
+    } finally {
+      setImageUploadBusy(false);
+    }
+  }
+
+  async function handleQuickImageFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !selectedNpc) return;
+    if (!file.type.startsWith("image/")) {
+      setAnalyzeError("Please select a valid image file (PNG, JPG, WebP, or GIF).");
+      return;
+    }
+    setImageUploadBusy(true);
+    setAnalyzeError(null);
+    try {
+      const dataUrl = await readImageFileAsDataUrl(file);
+      openCropModalWithSource(dataUrl, "dossier");
+    } catch (err: any) {
+      setAnalyzeError(err?.message || "Failed to load portrait image.");
+    } finally {
+      setImageUploadBusy(false);
+    }
+  }
+
+  async function handleCropReplaceFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setCropError("Please select a valid image file (PNG, JPG, WebP, or GIF).");
+      return;
+    }
+    setCropError(null);
+    try {
+      const dataUrl = await readImageFileAsDataUrl(file);
+      if (dataUrl !== cropSourceUrl) {
+        setCropNaturalSize(null);
+        setCropSourceUrl(dataUrl);
+      }
+      setCropZoom(1);
+      setCropOffset({ x: 0, y: 0 });
+    } catch (err: any) {
+      setCropError(err?.message || "Failed to load replacement image.");
+    }
+  }
+
+  function handleCropAspectChange(nextAspect: CropAspect) {
+    setCropAspect(nextAspect);
+    if (cropNaturalSize) {
+      const preset = CROP_PRESETS[nextAspect];
+      const clamped = computeCropGeometry(
+        cropNaturalSize.w,
+        cropNaturalSize.h,
+        preset.frameW,
+        preset.frameH,
+        cropZoom,
+        cropOffset.x,
+        cropOffset.y
+      );
+      setCropOffset({ x: clamped.offsetX, y: clamped.offsetY });
+    } else {
+      setCropOffset({ x: 0, y: 0 });
+    }
+  }
+
+  function handleCropZoomChange(nextZoom: number) {
+    const clampedZoom = Math.min(3, Math.max(1, Number(nextZoom.toFixed(2))));
+    setCropZoom(clampedZoom);
+    if (cropNaturalSize) {
+      const preset = CROP_PRESETS[cropAspect];
+      const clamped = computeCropGeometry(
+        cropNaturalSize.w,
+        cropNaturalSize.h,
+        preset.frameW,
+        preset.frameH,
+        clampedZoom,
+        cropOffset.x,
+        cropOffset.y
+      );
+      setCropOffset({ x: clamped.offsetX, y: clamped.offsetY });
+    }
+  }
+
+  async function handleApplyCrop() {
+    if (!cropSourceUrl) return;
+    const preset = CROP_PRESETS[cropAspect];
+    setCropBusy(true);
+    setCropError(null);
+    try {
+      const croppedDataUrl = await renderCroppedPortraitDataUrl({
+        sourceUrl: cropSourceUrl,
+        frameW: preset.frameW,
+        frameH: preset.frameH,
+        outW: preset.outW,
+        outH: preset.outH,
+        zoom: cropZoom,
+        offsetX: cropOffset.x,
+        offsetY: cropOffset.y,
+      });
+
+      if (cropTargetMode === "modal") {
+        setFormImageUrl(croppedDataUrl);
+        setShowCropModal(false);
+      } else if (selectedNpc) {
+        await upsertNpcRecord({
+          ...selectedNpc,
+          imageUrl: croppedDataUrl,
+        });
+        setShowCropModal(false);
+        setAnalyzeSuccess(`Saved framed portrait for ${selectedNpc.name}.`);
+      }
+    } catch (err: any) {
+      setCropError(err?.message || "Failed to crop portrait image.");
+    } finally {
+      setCropBusy(false);
+    }
   }
 
   async function handleSaveNpcModal(e: React.FormEvent) {
@@ -400,10 +762,12 @@ export function NpcRosterView({
     if (!trimmedName) return;
 
     const existing = editingNpcKey ? roster.find((r) => r.key === editingNpcKey) : null;
+    const trimmedImageUrl = formImageUrl.trim();
     const entry: NpcRosterEntry = {
       id: existing?.id || `npc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       name: trimmedName,
       ...(existing?.aliases && existing.aliases.length > 0 ? { aliases: existing.aliases } : {}),
+      ...(trimmedImageUrl ? { imageUrl: trimmedImageUrl } : {}),
       role: formRole.trim() || "NPC",
       description: formDescription.trim(),
       campaignStatus: formStatus,
@@ -763,6 +1127,7 @@ export function NpcRosterView({
           id: prev?.id || `npc_${key.replace(/[^a-z0-9]/g, "_")}_${Date.now()}`,
           name: prev?.name || aiNpc.name,
           ...(prev?.aliases && prev.aliases.length > 0 ? { aliases: prev.aliases } : {}),
+          ...(prev?.imageUrl ? { imageUrl: prev.imageUrl } : {}),
           role: aiNpc.role || prev?.role || "NPC",
           description: aiNpc.description || prev?.description || "",
           campaignStatus: aiNpc.campaignStatus || prev?.campaignStatus || "Active",
@@ -1457,23 +1822,147 @@ export function NpcRosterView({
           </div>
         </div>
       ) : (
-        /* DOSSIER MASTER-DETAIL VIEW */
+        /* DOSSIER & GRID DIRECTORY VIEW */
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Column: Filterable NPC Roster List */}
-          <div className="lg:col-span-5 bg-zinc-950 border border-zinc-800 rounded-lg divide-y divide-zinc-900 overflow-hidden">
-            <div className="px-4 py-3 bg-zinc-900/40 flex items-center justify-between text-xs text-zinc-400">
-              <span className="font-medium text-zinc-200">
-                Directory ({filteredRoster.length})
-              </span>
-              <span>Status · Party Standing</span>
+          {/* Directory Panel: List (split-pane) or Visual Grid (full-width above dossier) */}
+          <div
+            className={`${
+              directoryLayout === "grid" ? "lg:col-span-12" : "lg:col-span-5"
+            } bg-zinc-950 border border-zinc-800 rounded-lg overflow-hidden`}
+          >
+            <div className="px-4 py-2.5 bg-zinc-900/40 border-b border-zinc-900 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
+              <div className="flex items-center gap-3">
+                <span className="font-medium text-zinc-200 tabular-nums">
+                  Directory ({filteredRoster.length})
+                </span>
+                {directoryLayout === "list" && (
+                  <span className="hidden sm:inline text-zinc-500">
+                    Status · Party Standing
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1 p-0.5 bg-zinc-950 border border-zinc-800 rounded-md">
+                <button
+                  type="button"
+                  onClick={() => setDirectoryLayout("list")}
+                  className={`px-2.5 py-1 text-xs rounded transition whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+                    directoryLayout === "list"
+                      ? "bg-zinc-800 text-zinc-100 font-medium"
+                      : "text-zinc-400 hover:text-zinc-200"
+                  }`}
+                  id="btn-directory-list"
+                  aria-pressed={directoryLayout === "list"}
+                >
+                  <List className="w-3.5 h-3.5" />
+                  <span>List</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDirectoryLayout("grid")}
+                  className={`px-2.5 py-1 text-xs rounded transition whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+                    directoryLayout === "grid"
+                      ? "bg-zinc-800 text-zinc-100 font-medium"
+                      : "text-zinc-400 hover:text-zinc-200"
+                  }`}
+                  id="btn-directory-grid"
+                  aria-pressed={directoryLayout === "grid"}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span>Grid</span>
+                </button>
+              </div>
             </div>
 
             {filteredRoster.length === 0 ? (
               <div className="p-6 text-center text-xs text-zinc-500">
                 No NPCs match your current search or filters.
               </div>
+            ) : directoryLayout === "grid" ? (
+              <div
+                className="p-4 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4 max-h-[680px] overflow-y-auto"
+                id="npc-directory-grid"
+              >
+                {filteredRoster.map((npc) => {
+                  const isSelected = selectedNpc?.key === npc.key;
+                  const statusMeta = getStatusMeta(npc.campaignStatus);
+                  const standingMeta = getStandingMeta(npc.partyStanding);
+                  const totalTies =
+                    npc.heroRelationships.length +
+                    npc.npcRelationships.length +
+                    npc.incomingNpcRelationships.length;
+
+                  return (
+                    <button
+                      type="button"
+                      key={npc.key}
+                      onClick={() => {
+                        selectNpc(npc.key);
+                        requestAnimationFrame(() => {
+                          document
+                            .getElementById("npc-detail-dossier")
+                            ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                        });
+                      }}
+                      id={`npc-roster-card-${npc.key.replace(/[^a-z0-9]/g, "-")}`}
+                      className={`group text-left rounded-lg border transition overflow-hidden flex flex-col cursor-pointer ${
+                        isSelected
+                          ? "bg-red-500/10 border-red-500/70"
+                          : "bg-zinc-900/30 border-zinc-800 hover:border-zinc-600 hover:bg-zinc-900/60"
+                      }`}
+                    >
+                      <div className="w-full aspect-[4/3] bg-zinc-900 border-b border-zinc-800 overflow-hidden">
+                        <NpcPortrait
+                          name={npc.name}
+                          imageUrl={npc.imageUrl}
+                          className="w-full h-full rounded-none border-0"
+                          textClassName="text-2xl tracking-wider"
+                        />
+                      </div>
+
+                      <div className="p-3.5 space-y-1.5 flex-1 flex flex-col justify-between w-full min-w-0">
+                        <div className="space-y-1 min-w-0">
+                          <div
+                            className={`font-fantasy font-bold text-sm truncate ${
+                              isSelected ? "text-red-300" : "text-zinc-100"
+                            }`}
+                          >
+                            {npc.name}
+                          </div>
+                          <div className="text-xs text-zinc-400 flex items-center gap-1.5 flex-wrap">
+                            <span className="truncate max-w-[140px]">{npc.role}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono tabular-nums">
+                              {npc.appearances.length}{" "}
+                              {npc.appearances.length === 1 ? "session" : "sessions"}
+                            </span>
+                            {totalTies > 0 && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono tabular-nums text-amber-400/90">
+                                  {totalTies} {totalTies === 1 ? "tie" : "ties"}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="pt-2 border-t border-zinc-800/70 flex items-center justify-between gap-2 text-xs">
+                          <span className="inline-flex items-center gap-1.5 font-medium truncate">
+                            {statusMeta.icon}
+                            <span className={statusMeta.textClass}>{statusMeta.label}</span>
+                          </span>
+                          <span className={`font-sans truncate ${standingMeta.textClass}`}>
+                            {npc.partyStanding}
+                          </span>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             ) : (
-              <div className="max-h-[680px] overflow-y-auto divide-y divide-zinc-900">
+              <div className="max-h-[680px] overflow-y-auto divide-y divide-zinc-900" id="npc-directory-list">
                 {filteredRoster.map((npc) => {
                   const isSelected = selectedNpc?.key === npc.key;
                   const statusMeta = getStatusMeta(npc.campaignStatus);
@@ -1489,36 +1978,44 @@ export function NpcRosterView({
                       key={npc.key}
                       onClick={() => selectNpc(npc.key)}
                       id={`npc-roster-row-${npc.key.replace(/[^a-z0-9]/g, "-")}`}
-                      className={`w-full text-left px-4 py-3.5 transition flex items-start justify-between gap-3 cursor-pointer ${
+                      className={`w-full text-left px-4 py-3 transition flex items-center justify-between gap-3 cursor-pointer ${
                         isSelected
                           ? "bg-red-500/10"
                           : "hover:bg-zinc-900/60"
                       }`}
                     >
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`font-fantasy font-bold text-sm truncate ${
-                              isSelected ? "text-red-300" : "text-zinc-100"
-                            }`}
-                          >
-                            {npc.name}
-                          </span>
-                        </div>
-                        <div className="text-xs text-zinc-400 flex items-center gap-1.5 flex-wrap">
-                          <span>{npc.role}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono tabular-nums">
-                            {npc.appearances.length} {npc.appearances.length === 1 ? "session" : "sessions"}
-                          </span>
-                          {totalTies > 0 && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="font-mono tabular-nums text-amber-400/90">
-                                {totalTies} {totalTies === 1 ? "tie" : "ties"}
-                              </span>
-                            </>
-                          )}
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <NpcPortrait
+                          name={npc.name}
+                          imageUrl={npc.imageUrl}
+                          className="w-10 h-10 rounded-md"
+                          textClassName="text-xs"
+                        />
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`font-fantasy font-bold text-sm truncate ${
+                                isSelected ? "text-red-300" : "text-zinc-100"
+                              }`}
+                            >
+                              {npc.name}
+                            </span>
+                          </div>
+                          <div className="text-xs text-zinc-400 flex items-center gap-1.5 flex-wrap">
+                            <span>{npc.role}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono tabular-nums">
+                              {npc.appearances.length} {npc.appearances.length === 1 ? "session" : "sessions"}
+                            </span>
+                            {totalTies > 0 && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono tabular-nums text-amber-400/90">
+                                  {totalTies} {totalTies === 1 ? "tie" : "ties"}
+                                </span>
+                              </>
+                            )}
+                          </div>
                         </div>
                       </div>
 
@@ -1538,42 +2035,92 @@ export function NpcRosterView({
             )}
           </div>
 
-          {/* Right Column: Selected NPC Dossier */}
-          <div className="lg:col-span-7 bg-zinc-950 border border-zinc-800 rounded-lg p-6 space-y-6" id="npc-detail-dossier">
+          {/* Selected NPC Dossier */}
+          <div
+            className={`${
+              directoryLayout === "grid" ? "lg:col-span-12" : "lg:col-span-7"
+            } bg-zinc-950 border border-zinc-800 rounded-lg p-6 space-y-6`}
+            id="npc-detail-dossier"
+          >
             {selectedNpc ? (
               <>
+                {/* Hidden file input for 1-click portrait upload in Dossier */}
+                <input
+                  ref={quickImageInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleQuickImageFileChange}
+                  className="hidden"
+                  id="input-dossier-quick-image"
+                />
+
                 {/* 1. NPC Identity & Current Campaign Status */}
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-zinc-800 pb-5">
-                  <div className="space-y-1.5 min-w-0">
-                    <h3 className="font-fantasy font-bold text-xl text-zinc-100 tracking-wide">
-                      {selectedNpc.name}
-                    </h3>
-                    {selectedNpc.aliases && selectedNpc.aliases.length > 0 && (
-                      <div className="text-xs text-zinc-400 font-sans">
-                        Also known as: {selectedNpc.aliases.join(", ")}
+                  <div className="flex items-start gap-4 min-w-0">
+                    <NpcPortrait
+                      name={selectedNpc.name}
+                      imageUrl={selectedNpc.imageUrl}
+                      className="w-16 h-16 sm:w-20 sm:h-20 rounded-lg"
+                      textClassName="text-lg"
+                    />
+                    <div className="space-y-1.5 min-w-0">
+                      <h3 className="font-fantasy font-bold text-xl text-zinc-100 tracking-wide">
+                        {selectedNpc.name}
+                      </h3>
+                      {selectedNpc.aliases && selectedNpc.aliases.length > 0 && (
+                        <div className="text-xs text-zinc-400 font-sans">
+                          Also known as: {selectedNpc.aliases.join(", ")}
+                        </div>
+                      )}
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
+                        <span>{selectedNpc.role}</span>
+                        {selectedNpc.alignment && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{selectedNpc.alignment}</span>
+                          </>
+                        )}
+                        {selectedNpc.lastKnownLocation && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="inline-flex items-center gap-1 text-zinc-300">
+                              <MapPin className="w-3.5 h-3.5 text-zinc-400" />
+                              {selectedNpc.lastKnownLocation}
+                            </span>
+                          </>
+                        )}
                       </div>
-                    )}
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-                      <span>{selectedNpc.role}</span>
-                      {selectedNpc.alignment && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>{selectedNpc.alignment}</span>
-                        </>
-                      )}
-                      {selectedNpc.lastKnownLocation && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="inline-flex items-center gap-1 text-zinc-300">
-                            <MapPin className="w-3.5 h-3.5 text-zinc-400" />
-                            {selectedNpc.lastKnownLocation}
-                          </span>
-                        </>
-                      )}
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (selectedNpc.imageUrl) {
+                          openCropModalWithSource(selectedNpc.imageUrl, "dossier");
+                        } else {
+                          quickImageInputRef.current?.click();
+                        }
+                      }}
+                      disabled={imageUploadBusy}
+                      className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 rounded-md text-xs text-zinc-200 transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                      id="btn-attach-npc-image"
+                      title={
+                        selectedNpc.imageUrl
+                          ? "Frame, crop, or replace NPC portrait image"
+                          : "Attach and frame an image of this NPC"
+                      }
+                    >
+                      {imageUploadBusy ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-400" />
+                      ) : selectedNpc.imageUrl ? (
+                        <Crop className="w-3.5 h-3.5 text-zinc-400" />
+                      ) : (
+                        <ImagePlus className="w-3.5 h-3.5 text-zinc-400" />
+                      )}
+                      <span>{selectedNpc.imageUrl ? "Frame & Change" : "Attach Image"}</span>
+                    </button>
                     {roster.length >= 2 && (
                       <button
                         type="button"
@@ -2142,15 +2689,38 @@ export function NpcRosterView({
                     required
                   />
                 </div>
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <label className="text-zinc-400 block">Role / Archetype</label>
                   <input
                     type="text"
+                    list="npc-role-archetype-presets"
                     value={formRole}
                     onChange={(e) => setFormRole(e.target.value)}
-                    placeholder="e.g. NPC Ally, Guildmaster, Villain"
+                    placeholder="e.g. NPC Ally, Enemy, Boss Villain, Guildmaster"
                     className="w-full bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-zinc-100 focus:outline-none focus:border-red-500"
+                    id="input-npc-role"
                   />
+                  <datalist id="npc-role-archetype-presets">
+                    {NPC_ROLE_ARCHETYPE_PRESETS.map((roleOpt) => (
+                      <option key={roleOpt} value={roleOpt} />
+                    ))}
+                  </datalist>
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {["NPC Ally", "Enemy", "Boss Villain", "Quest Giver", "Shopkeeper"].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setFormRole(preset)}
+                        className={`px-2 py-0.5 rounded text-[11px] border transition cursor-pointer ${
+                          formRole.trim().toLowerCase() === preset.toLowerCase()
+                            ? "bg-zinc-800 border-zinc-600 text-zinc-100 font-medium"
+                            : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700"
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 
@@ -2227,6 +2797,73 @@ export function NpcRosterView({
                   placeholder="Appearance, demeanor, and narrative role..."
                   className="w-full bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-zinc-100 focus:outline-none focus:border-red-500"
                 />
+              </div>
+
+              <div className="space-y-2 pt-1 border-t border-zinc-800/80">
+                <label className="text-zinc-400 block">NPC Portrait Image</label>
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                  <NpcPortrait
+                    name={formName || "NPC"}
+                    imageUrl={formImageUrl.trim() || undefined}
+                    className="w-16 h-16 rounded-lg"
+                    textClassName="text-base"
+                  />
+                  <div className="flex-1 space-y-2 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded cursor-pointer inline-flex items-center gap-1.5 transition">
+                        {imageUploadBusy ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Upload className="w-3.5 h-3.5" />
+                        )}
+                        <span>{imageUploadBusy ? "Processing..." : "Upload Image"}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={handleModalImageUpload}
+                          className="hidden"
+                          id="input-npc-image-file"
+                        />
+                      </label>
+                      {formImageUrl.trim() && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => openCropModalWithSource(formImageUrl.trim(), "modal")}
+                            className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 rounded cursor-pointer inline-flex items-center gap-1.5"
+                            id="btn-modal-crop-npc-image"
+                          >
+                            <Crop className="w-3.5 h-3.5 text-zinc-400" />
+                            <span>Frame & Crop</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setFormImageUrl("")}
+                            className="px-3 py-1.5 bg-zinc-950 hover:bg-red-950/50 border border-zinc-800 hover:border-red-800 text-zinc-300 hover:text-red-300 rounded cursor-pointer"
+                            id="btn-remove-npc-image"
+                          >
+                            Remove Image
+                          </button>
+                        </>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      value={formImageUrl.startsWith("data:") ? "" : formImageUrl}
+                      onChange={(e) => setFormImageUrl(e.target.value)}
+                      placeholder={
+                        formImageUrl.startsWith("data:")
+                          ? "Uploaded local image attached (or paste a new image URL)"
+                          : "Or paste an image URL (https://...)"
+                      }
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded px-3 py-1.5 text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-red-500"
+                      id="input-npc-image-url"
+                    />
+                    {imageUploadError && (
+                      <p className="text-xs text-red-400">{imageUploadError}</p>
+                    )}
+                  </div>
+                </div>
               </div>
 
               <div className="flex justify-end gap-2 pt-2 border-t border-zinc-800">
@@ -2407,10 +3044,18 @@ export function NpcRosterView({
                   <label className="text-zinc-400 block">Role / Archetype</label>
                   <input
                     type="text"
+                    list="npc-merge-role-archetype-presets"
                     value={mergeRole}
                     onChange={(e) => setMergeRole(e.target.value)}
+                    placeholder="e.g. NPC Ally, Enemy, Boss Villain"
                     className="w-full bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-zinc-100 focus:outline-none focus:border-red-500"
+                    id="input-merge-npc-role"
                   />
+                  <datalist id="npc-merge-role-archetype-presets">
+                    {NPC_ROLE_ARCHETYPE_PRESETS.map((roleOpt) => (
+                      <option key={roleOpt} value={roleOpt} />
+                    ))}
+                  </datalist>
                 </div>
               </div>
 
@@ -2510,6 +3155,325 @@ export function NpcRosterView({
           </div>
         </div>
       )}
+
+      {/* Frame & Crop NPC Portrait Modal */}
+      {showCropModal && (() => {
+        const preset = CROP_PRESETS[cropAspect];
+        const activeGeom = cropNaturalSize
+          ? computeCropGeometry(
+              cropNaturalSize.w,
+              cropNaturalSize.h,
+              preset.frameW,
+              preset.frameH,
+              cropZoom,
+              cropOffset.x,
+              cropOffset.y
+            )
+          : null;
+        const cardScale = 128 / preset.frameW;
+        const squareScale = 56 / Math.min(preset.frameW, preset.frameH);
+        const subjectName =
+          cropTargetMode === "modal"
+            ? formName.trim() || "NPC"
+            : selectedNpc?.name || "NPC";
+
+        return (
+          <div
+            className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[60] flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            id="modal-crop-npc-portrait"
+          >
+            <div className="w-full max-w-xl bg-zinc-900 border border-zinc-800 rounded-lg p-5 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto">
+              <div className="flex items-start justify-between gap-3 border-b border-zinc-800 pb-3">
+                <div>
+                  <h3 className="font-fantasy font-bold text-base text-zinc-100 flex items-center gap-2">
+                    <Crop className="w-4 h-4 text-red-400" />
+                    Frame &amp; Crop Portrait
+                  </h3>
+                  <p className="text-xs text-zinc-400 mt-0.5 font-sans">
+                    Drag to position and zoom the portrait for {subjectName}.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCropModal(false)}
+                  className="text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                  aria-label="Close crop modal"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <input
+                ref={cropReplaceInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleCropReplaceFileChange}
+                className="hidden"
+                id="input-crop-replace-file"
+              />
+
+              {cropError && (
+                <div className="p-2.5 bg-red-950/40 border border-red-900/60 rounded text-xs text-red-300 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-400" />
+                  <span>{cropError}</span>
+                </div>
+              )}
+
+              {/* Aspect Ratio & Replace Controls */}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="inline-flex items-center bg-zinc-950 border border-zinc-800 rounded-md p-0.5">
+                  {(["square", "card"] as CropAspect[]).map((aspectKey) => (
+                    <button
+                      key={aspectKey}
+                      type="button"
+                      onClick={() => handleCropAspectChange(aspectKey)}
+                      id={`btn-crop-aspect-${aspectKey}`}
+                      className={`px-2.5 py-1 rounded text-xs transition cursor-pointer ${
+                        cropAspect === aspectKey
+                          ? "bg-zinc-800 text-zinc-100 font-semibold"
+                          : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      {CROP_PRESETS[aspectKey].label}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => cropReplaceInputRef.current?.click()}
+                  id="btn-crop-replace-image"
+                  className="px-3 py-1.5 bg-zinc-950 hover:bg-zinc-800 border border-zinc-700 rounded-md text-xs text-zinc-200 transition cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  <Upload className="w-3.5 h-3.5 text-zinc-400" />
+                  <span>Replace Image</span>
+                </button>
+              </div>
+
+              {/* Interactive Framing Viewport + Live Previews */}
+              <div className="flex flex-col sm:flex-row items-center sm:items-start justify-center gap-5 bg-zinc-950 border border-zinc-800 rounded-lg p-4">
+                <div className="flex flex-col items-center gap-2">
+                  <div
+                    id="npc-crop-stage"
+                    onPointerDown={(e) => {
+                      if (!activeGeom) return;
+                      e.preventDefault();
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      cropDragRef.current = {
+                        pointerId: e.pointerId,
+                        startX: e.clientX,
+                        startY: e.clientY,
+                        origOffsetX: activeGeom.offsetX,
+                        origOffsetY: activeGeom.offsetY,
+                      };
+                    }}
+                    onPointerMove={(e) => {
+                      const drag = cropDragRef.current;
+                      if (!drag || drag.pointerId !== e.pointerId || !cropNaturalSize) return;
+                      const dx = e.clientX - drag.startX;
+                      const dy = e.clientY - drag.startY;
+                      const clamped = computeCropGeometry(
+                        cropNaturalSize.w,
+                        cropNaturalSize.h,
+                        preset.frameW,
+                        preset.frameH,
+                        cropZoom,
+                        drag.origOffsetX + dx,
+                        drag.origOffsetY + dy
+                      );
+                      setCropOffset({ x: clamped.offsetX, y: clamped.offsetY });
+                    }}
+                    onPointerUp={(e) => {
+                      if (cropDragRef.current?.pointerId === e.pointerId) {
+                        cropDragRef.current = null;
+                      }
+                    }}
+                    onPointerCancel={() => {
+                      cropDragRef.current = null;
+                    }}
+                    style={{ width: preset.frameW, height: preset.frameH }}
+                    className="relative overflow-hidden rounded-lg border-2 border-zinc-600 bg-zinc-900 cursor-grab active:cursor-grabbing select-none touch-none flex items-center justify-center"
+                  >
+                    <img
+                      src={cropSourceUrl}
+                      alt={`${subjectName} crop preview`}
+                      draggable={false}
+                      referrerPolicy="no-referrer"
+                      onLoad={(e) => {
+                        const el = e.currentTarget;
+                        const w = el.naturalWidth || el.width;
+                        const h = el.naturalHeight || el.height;
+                        if (w && h) {
+                          setCropNaturalSize({ w, h });
+                        }
+                      }}
+                      onError={() => {
+                        setCropError(
+                          "Could not preview this image. Try replacing it with a local image file."
+                        );
+                      }}
+                      style={
+                        activeGeom
+                          ? {
+                              width: activeGeom.dispW,
+                              height: activeGeom.dispH,
+                              maxWidth: "none",
+                              maxHeight: "none",
+                              transform: `translate(${activeGeom.offsetX}px, ${activeGeom.offsetY}px)`,
+                            }
+                          : { opacity: 0 }
+                      }
+                      className="pointer-events-none select-none shrink-0"
+                    />
+
+                    {/* Subtle framing guides */}
+                    <div
+                      className="pointer-events-none absolute inset-0 border border-white/15 rounded-lg"
+                      aria-hidden="true"
+                    >
+                      <div className="absolute inset-y-0 left-1/3 border-l border-white/10" />
+                      <div className="absolute inset-y-0 left-2/3 border-l border-white/10" />
+                      <div className="absolute inset-x-0 top-1/3 border-t border-white/10" />
+                      <div className="absolute inset-x-0 top-2/3 border-t border-white/10" />
+                      {cropAspect === "card" && (
+                        <div
+                          style={{ width: preset.frameH, height: preset.frameH }}
+                          className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 border border-dashed border-amber-400/45"
+                        />
+                      )}
+                    </div>
+                  </div>
+                  <span className="text-[11px] text-zinc-400 font-sans">
+                    Drag image inside frame to reposition
+                  </span>
+                </div>
+
+                {/* Live Thumbnail Previews */}
+                <div className="flex sm:flex-col items-center sm:items-start gap-4 text-xs text-zinc-400 shrink-0">
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] text-zinc-400 font-sans">List &amp; Dossier</div>
+                    <div className="w-14 h-14 rounded-lg overflow-hidden border border-zinc-700 bg-zinc-900 relative flex items-center justify-center">
+                      {activeGeom && (
+                        <img
+                          src={cropSourceUrl}
+                          alt=""
+                          draggable={false}
+                          referrerPolicy="no-referrer"
+                          style={{
+                            width: activeGeom.dispW * squareScale,
+                            height: activeGeom.dispH * squareScale,
+                            maxWidth: "none",
+                            maxHeight: "none",
+                            transform: `translate(${activeGeom.offsetX * squareScale}px, ${activeGeom.offsetY * squareScale}px)`,
+                          }}
+                          className="pointer-events-none select-none shrink-0"
+                        />
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] text-zinc-400 font-sans">Grid Card</div>
+                    <div className="w-32 aspect-[4/3] rounded-md overflow-hidden border border-zinc-700 bg-zinc-900 relative flex items-center justify-center">
+                      {activeGeom && (
+                        <img
+                          src={cropSourceUrl}
+                          alt=""
+                          draggable={false}
+                          referrerPolicy="no-referrer"
+                          style={{
+                            width: activeGeom.dispW * cardScale,
+                            height: activeGeom.dispH * cardScale,
+                            maxWidth: "none",
+                            maxHeight: "none",
+                            transform: `translate(${activeGeom.offsetX * cardScale}px, ${activeGeom.offsetY * cardScale}px)`,
+                          }}
+                          className="pointer-events-none select-none shrink-0"
+                        />
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Zoom & Reset Controls */}
+              <div className="flex items-center gap-3 text-xs">
+                <button
+                  type="button"
+                  onClick={() => handleCropZoomChange(cropZoom - 0.15)}
+                  disabled={cropZoom <= 1}
+                  className="p-1.5 bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 rounded text-zinc-300 disabled:opacity-40 cursor-pointer"
+                  aria-label="Zoom out"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+                <input
+                  id="range-crop-zoom"
+                  type="range"
+                  min={1}
+                  max={3}
+                  step={0.02}
+                  value={cropZoom}
+                  onChange={(e) => handleCropZoomChange(parseFloat(e.target.value))}
+                  className="flex-1 accent-red-500 cursor-pointer"
+                  aria-label="Zoom portrait"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleCropZoomChange(cropZoom + 0.15)}
+                  disabled={cropZoom >= 3}
+                  className="p-1.5 bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 rounded text-zinc-300 disabled:opacity-40 cursor-pointer"
+                  aria-label="Zoom in"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+                <span className="w-11 text-right text-zinc-300 tabular-nums font-mono">
+                  {Math.round(cropZoom * 100)}%
+                </span>
+                <button
+                  type="button"
+                  id="btn-reset-npc-crop"
+                  onClick={() => {
+                    setCropZoom(1);
+                    setCropOffset({ x: 0, y: 0 });
+                  }}
+                  className="px-2.5 py-1 bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 rounded text-zinc-300 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Reset</span>
+                </button>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-zinc-800 text-xs">
+                <button
+                  type="button"
+                  id="btn-cancel-npc-crop"
+                  onClick={() => setShowCropModal(false)}
+                  className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded-md cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  id="btn-apply-npc-crop"
+                  onClick={handleApplyCrop}
+                  disabled={cropBusy || !cropNaturalSize}
+                  className="px-4 py-2 bg-red-600 hover:bg-red-500 text-zinc-950 font-bold rounded-md cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {cropBusy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Check className="w-3.5 h-3.5" />
+                  )}
+                  <span>Apply Crop</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

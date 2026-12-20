@@ -82,6 +82,7 @@ export interface NpcRosterEntry {
   id: string;
   name: string;
   aliases?: string[];
+  imageUrl?: string;
   role: string;
   description: string;
   campaignStatus: NpcCampaignStatus | string;

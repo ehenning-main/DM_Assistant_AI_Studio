@@ -189,6 +189,7 @@ export function buildMergedNpcRoster(
         id: saved.id || existing.id,
         name: saved.name || existing.name,
         aliases: Array.isArray(saved.aliases) ? saved.aliases : existing.aliases,
+        imageUrl: saved.imageUrl || existing.imageUrl,
         role: saved.role || existing.role,
         description: saved.description || existing.description,
         campaignStatus: saved.campaignStatus || existing.campaignStatus,
@@ -262,6 +263,7 @@ export function toPersistedNpcEntry(record: MergedNpcRecord | NpcRosterEntry): N
     id: record.id,
     name: record.name.trim(),
     ...(record.aliases && record.aliases.length > 0 ? { aliases: record.aliases } : {}),
+    ...(record.imageUrl ? { imageUrl: record.imageUrl } : {}),
     role: record.role || "NPC",
     description: record.description || "",
     campaignStatus: record.campaignStatus || "Active",
@@ -395,6 +397,9 @@ export function mergeRosterNpcs(
     id: primary.id,
     name: canonicalName,
     aliases: Array.from(aliasSet.values()),
+    ...(primary.imageUrl || duplicate.imageUrl
+      ? { imageUrl: primary.imageUrl || duplicate.imageUrl }
+      : {}),
     role: params.role.trim() || primary.role,
     description: params.description.trim(),
     campaignStatus: params.campaignStatus || primary.campaignStatus,

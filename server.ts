@@ -3,12 +3,32 @@ import path from "path";
 import fs from "fs";
 import dotenv from "dotenv";
 import { GenerateVideosOperation, Type } from "@google/genai";
-import { getAi, generateContentWithRetry, extractJsonText } from "./server/gemini";
+import { getAi, generateContentWithRetry, extractJsonText, parseGeminiError } from "./server/gemini";
 
 dotenv.config();
 
 const app = express();
-const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
+
+function resolvePort(): number {
+  const portFlagIndex = process.argv.indexOf("--port");
+  if (portFlagIndex !== -1 && process.argv[portFlagIndex + 1]) {
+    const parsed = parseInt(process.argv[portFlagIndex + 1], 10);
+    if (!Number.isNaN(parsed) && parsed > 0) return parsed;
+  }
+  for (const arg of process.argv) {
+    if (arg.startsWith("--port=")) {
+      const parsed = parseInt(arg.slice("--port=".length), 10);
+      if (!Number.isNaN(parsed) && parsed > 0) return parsed;
+    }
+  }
+  if (process.env.PORT) {
+    const parsed = parseInt(process.env.PORT, 10);
+    if (!Number.isNaN(parsed) && parsed > 0) return parsed;
+  }
+  return 3000;
+}
+
+const PORT = resolvePort();
 
 // Body payload limit for image uploads and campaign data
 app.use(express.json({ limit: "50mb" }));
@@ -59,11 +79,11 @@ async function generateImageWithFallback(promptString: string, aspectRatio = "1:
     // Silent fallback
   }
 
-  // Attempt 3: Try gemini-2.5-flash-image
+  // Attempt 3: Try gemini-3.1-flash-lite-image
   try {
     const ai = getAi();
     const contentRes = await ai.models.generateContent({
-      model: "gemini-2.5-flash-image",
+      model: "gemini-3.1-flash-lite-image",
       contents: [{ text: fullPrompt }],
       config: {
         imageConfig: { aspectRatio },
@@ -175,7 +195,7 @@ Compile the rest of your response utilizing beautiful clean Markdown formatting 
 `;
 
     const response = await generateContentWithRetry({
-      model: "gemini-3.8-flash",
+      model: "gemini-4-hydrogen",
       contents: [
         { text: campaignContext },
         { text: prompt }
@@ -184,8 +204,13 @@ Compile the rest of your response utilizing beautiful clean Markdown formatting 
 
     res.json({ summary: response.text });
   } catch (error: any) {
-    console.error("Summary generation error:", error);
-    res.status(400).json({ error: error.message || "Failed to generate campaign summary." });
+    const parsedErr = parseGeminiError(error, "Failed to generate campaign summary.");
+    if (parsedErr.isBillingOrQuota) {
+      console.warn(`[Summary] ${parsedErr.code}: ${parsedErr.message}`);
+    } else {
+      console.error("Summary generation error:", parsedErr.message);
+    }
+    res.status(parsedErr.status).json({ error: parsedErr.message, code: parsedErr.code });
   }
 });
 
@@ -218,7 +243,7 @@ Do not include any wordy explanations or markdown backticks around the JSON. Ret
 `;
 
     const response = await generateContentWithRetry({
-      model: "gemini-3.6-flash",
+      model: "gemini-4-hydrogen",
       contents: [
         { text: summary },
         { text: extractionPrompt }
@@ -232,8 +257,13 @@ Do not include any wordy explanations or markdown backticks around the JSON. Ret
     const parsed = JSON.parse(cleanText);
     res.json(parsed);
   } catch (error: any) {
-    console.error("Error extracting media prompts:", error);
-    res.status(400).json({ error: error.message || "Failed to extract highlights prompts." });
+    const parsedErr = parseGeminiError(error, "Failed to extract highlights prompts.");
+    if (parsedErr.isBillingOrQuota) {
+      console.warn(`[Media Prompts] ${parsedErr.code}: ${parsedErr.message}`);
+    } else {
+      console.error("Error extracting media prompts:", parsedErr.message);
+    }
+    res.status(parsedErr.status).json({ error: parsedErr.message, code: parsedErr.code });
   }
 });
 
@@ -308,9 +338,9 @@ Respond with valid JSON:
 Do not include markdown backticks outside the JSON. Return raw JSON only.
 `;
 
-    // Step 1: Optimize prompt using gemini-3.6-flash
+    // Step 1: Optimize prompt using gemini-4-hydrogen
     const gResponse = await generateContentWithRetry({
-      model: "gemini-3.6-flash",
+      model: "gemini-4-hydrogen",
       contents: [{ text: designPrompt }],
       config: {
         responseMimeType: "application/json",
@@ -327,8 +357,13 @@ Do not include markdown backticks outside the JSON. Return raw JSON only.
     const imageUrl = await generateImageWithFallback(finalImagePrompt, "1:1");
     res.json({ imageUrl, caption: chosenCaption, optimizedPrompt: finalImagePrompt });
   } catch (error: any) {
-    console.error("Continuity illustration generation error:", error);
-    res.status(400).json({ error: error.message || "Failed to generate continuity-aware illustration." });
+    const parsedErr = parseGeminiError(error, "Failed to generate continuity-aware illustration.");
+    if (parsedErr.isBillingOrQuota) {
+      console.warn(`[Continuity Art] ${parsedErr.code}: ${parsedErr.message}`);
+    } else {
+      console.error("Continuity illustration generation error:", parsedErr.message);
+    }
+    res.status(parsedErr.status).json({ error: parsedErr.message, code: parsedErr.code });
   }
 });
 
@@ -478,7 +513,7 @@ You are a master RPG chronicler and Dungeon Master scribe. Analyze the provided 
 
 For each detected NPC, extract:
 - Name (a proper name, title or clean descriptive moniker)
-- Role/Disposition (one of: "NPC Ally", "Boss Villain", "Quest Giver", "Shopkeeper")
+- Role/Disposition (one of: "NPC Ally", "Enemy", "Boss Villain", "Quest Giver", "Shopkeeper")
 - Brief description (1-2 sentences summarizing their appearance, role in the story, or key behavior)
 - Key RPG/D&D statistics based on their character concept:
   - hp (Hit Points - a suitable number, e.g., 8 to 400 depending on power)
@@ -559,7 +594,7 @@ Ensure all fields are present and valid. Do not include wordy explanations or ma
 `;
 
     const response = await generateContentWithRetry({
-      model: "gemini-3.6-flash",
+      model: "gemini-4-hydrogen",
       contents: [
         { text: docContext },
         { text: prompt }
@@ -573,8 +608,13 @@ Ensure all fields are present and valid. Do not include wordy explanations or ma
     const parsed = JSON.parse(cleanText);
     res.json(parsed);
   } catch (error: any) {
-    console.error("Character detection error:", error);
-    res.status(400).json({ error: error.message || "Failed to detect characters." });
+    const parsedErr = parseGeminiError(error, "Failed to detect characters.");
+    if (parsedErr.isBillingOrQuota) {
+      console.warn(`[Detect NPCs] ${parsedErr.code}: ${parsedErr.message}`);
+    } else {
+      console.error("Character detection error:", parsedErr.message);
+    }
+    res.status(parsedErr.status).json({ error: parsedErr.message, code: parsedErr.code });
   }
 });
 
@@ -717,8 +757,13 @@ ${sessionsContext}
     const parsed = JSON.parse(cleanText);
     res.json(parsed);
   } catch (error: any) {
-    console.error("NPC roster analysis error:", error);
-    res.status(400).json({ error: error.message || "Failed to analyze NPC roster across sessions." });
+    const parsedErr = parseGeminiError(error, "Failed to analyze NPC roster across sessions.");
+    if (parsedErr.isBillingOrQuota) {
+      console.warn(`[NPC Roster] ${parsedErr.code}: ${parsedErr.message}`);
+    } else {
+      console.error("NPC roster analysis error:", parsedErr.message);
+    }
+    res.status(parsedErr.status).json({ error: parsedErr.message, code: parsedErr.code });
   }
 });
 
@@ -814,11 +859,10 @@ DUNGEON MASTER'S QUERY:
 `;
 
     const response = await generateContentWithRetry({
-      model: "gemini-3.6-flash",
+      model: "gemini-4-hydrogen",
       contents: prompt,
       config: {
         systemInstruction: "You are an expert D&D 5e Dungeon Master assistant specializing in instant campaign chronicle search and lore cross-referencing.",
-        temperature: 0.3,
       },
     });
 
@@ -874,8 +918,13 @@ DUNGEON MASTER'S QUERY:
       matchingCharacters,
     });
   } catch (error: any) {
-    console.error("Campaign search query error:", error);
-    res.status(500).json({ error: error.message || "Failed to process campaign query." });
+    const parsedErr = parseGeminiError(error, "Failed to process campaign query.");
+    if (parsedErr.isBillingOrQuota) {
+      console.warn(`[Campaign Query] ${parsedErr.code}: ${parsedErr.message}`);
+    } else {
+      console.error("Campaign search query error:", parsedErr.message);
+    }
+    res.status(parsedErr.status).json({ error: parsedErr.message, code: parsedErr.code });
   }
 });
 
@@ -1051,7 +1100,7 @@ Only return clean, valid, raw JSON. Do not include wordy descriptions, markdown 
 
     console.log("[DNDBeyond Linker] Sending cleaned HTML to Gemini for robust analytics...");
     const gResponse = await generateContentWithRetry({
-      model: "gemini-3.6-flash",
+      model: "gemini-4-hydrogen",
       contents: [
         { text: `CONTEXT SOURCE HTML:\n${cleanedData}` },
         { text: prompt }
@@ -1066,8 +1115,13 @@ Only return clean, valid, raw JSON. Do not include wordy descriptions, markdown 
     res.json(parsedData);
 
   } catch (error: any) {
-    console.error("[DNDBeyond Linker] Failed to parse dndbeyond page:", error);
-    res.status(500).json({ error: error.message || "Failed to analyze and synchronize campaign data." });
+    const parsedErr = parseGeminiError(error, "Failed to analyze and synchronize campaign data.");
+    if (parsedErr.isBillingOrQuota) {
+      console.warn(`[DNDBeyond Linker] ${parsedErr.code}: ${parsedErr.message}`);
+    } else {
+      console.error("[DNDBeyond Linker] Failed to parse dndbeyond page:", parsedErr.message);
+    }
+    res.status(parsedErr.status).json({ error: parsedErr.message, code: parsedErr.code });
   }
 });
 
@@ -1301,7 +1355,7 @@ Only return clean, valid, raw JSON. Do not include wordy descriptions, markdown 
       } catch (e: any) {
         console.warn("[DNDBeyond Character Linker] Native parsing failed, falling back to Gemini...", e);
         const gResponse = await generateContentWithRetry({
-          model: "gemini-3.6-flash",
+          model: "gemini-4-hydrogen",
           contents: [
             { text: `RAW OFFICIAL CHARACTER JSON:\n${JSON.stringify(directJsonData)}` },
             { text: prompt }
@@ -1377,7 +1431,7 @@ Only return clean, valid, raw JSON. Do not include wordy descriptions, markdown 
 
     console.log("[DNDBeyond Character Linker] Sending cleaned HTML/Extracted elements to Gemini for robust parsing...");
     const gResponse = await generateContentWithRetry({
-      model: "gemini-3.6-flash",
+      model: "gemini-4-hydrogen",
       contents: [
         { text: `CONTEXT SOURCE DATA:\n${cleanedData}` },
         { text: prompt }
@@ -1392,8 +1446,13 @@ Only return clean, valid, raw JSON. Do not include wordy descriptions, markdown 
     res.json(parsedData);
 
   } catch (error: any) {
-    console.error("[DNDBeyond Character Linker] Failed to parse character:", error);
-    res.status(500).json({ error: error.message || "Failed to analyze and synchronize character sheet data." });
+    const parsedErr = parseGeminiError(error, "Failed to analyze and synchronize character sheet data.");
+    if (parsedErr.isBillingOrQuota) {
+      console.warn(`[DNDBeyond Character Linker] ${parsedErr.code}: ${parsedErr.message}`);
+    } else {
+      console.error("[DNDBeyond Character Linker] Failed to parse character:", parsedErr.message);
+    }
+    res.status(parsedErr.status).json({ error: parsedErr.message, code: parsedErr.code });
   }
 });
 
@@ -2093,7 +2152,7 @@ ${text}
 `;
 
     const response = await generateContentWithRetry({
-      model: "gemini-3.6-flash",
+      model: "gemini-4-hydrogen",
       contents: prompt,
       config: {
         systemInstruction: "You are a professional D&D 5e mechanics parser. Extract data accurately from messy copy-pasted character sheets into the requested structured JSON. Ensure no lists are truncated. Keep item/spell descriptions concise but informative.",
@@ -2110,9 +2169,15 @@ ${text}
 
     return res.json(parsedJson);
   } catch (error: any) {
-    console.error("[D&D Beyond Importer] Gemini AI parser error:", error);
-    return res.status(500).json({
-      error: `AI parsing failed: ${error.message || "The AI could not convert your input to standard D&D stats."}`
+    const parsedErr = parseGeminiError(error, "The AI could not convert your input to standard D&D stats.");
+    if (parsedErr.isBillingOrQuota) {
+      console.warn(`[D&D Beyond Importer] ${parsedErr.code}: ${parsedErr.message}`);
+    } else {
+      console.error("[D&D Beyond Importer] Gemini AI parser error:", parsedErr.message);
+    }
+    return res.status(parsedErr.status).json({
+      error: `AI parsing failed: ${parsedErr.message}`,
+      code: parsedErr.code,
     });
   }
 });
@@ -2120,27 +2185,20 @@ ${text}
 // Mount Vite middleware for development or serve builds in production
 async function startServer() {
   try {
-    if (process.env.NODE_ENV !== "production") {
-      const vitePromise = import("vite")
-        .then(({ createServer: createViteServer }) =>
-          createViteServer({
-            server: { middlewareMode: true },
-            appType: "spa",
-          })
-        )
-        .catch((err) => {
-          console.error("Failed to initialize Vite dev server:", err);
-          process.exit(1);
-        });
+    let vite: any = null;
 
-      app.use(async (req, res, next) => {
-        try {
-          const vite = await vitePromise;
-          vite.middlewares(req, res, next);
-        } catch (err) {
-          next(err);
-        }
+    if (process.env.NODE_ENV !== "production") {
+      const disableHmr = process.env.DISABLE_HMR === "true";
+      const { createServer: createViteServer } = await import("vite");
+      vite = await createViteServer({
+        server: {
+          middlewareMode: true,
+          ...(disableHmr ? { hmr: false, ws: false } : {}),
+        },
+        appType: "spa",
       });
+
+      app.use(vite.middlewares);
     } else {
       const distPath = path.join(process.cwd(), "dist");
       app.use(express.static(distPath));
@@ -2157,6 +2215,21 @@ async function startServer() {
       console.error("Server failed to listen:", err);
       process.exit(1);
     });
+
+    const shutdown = async () => {
+      server.close(async () => {
+        if (vite) {
+          try {
+            await vite.close();
+          } catch {}
+        }
+        process.exit(0);
+      });
+      setTimeout(() => process.exit(0), 2000).unref();
+    };
+
+    process.on("SIGTERM", shutdown);
+    process.on("SIGINT", shutdown);
   } catch (err) {
     console.error("Failed to start server:", err);
     process.exit(1);

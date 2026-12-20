@@ -29,6 +29,7 @@ import {
   Archive,
   Download,
   Upload,
+  X,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 
@@ -123,11 +124,33 @@ export default function App() {
 
   // AI Summary state
   const [summarizing, setSummarizing] = useState(false);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
+
+  const titleTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
     setIsResetConfirmOpen(false);
+    setSummaryError(null);
   }, [selectedSession?.id]);
+
+  useEffect(() => {
+    if (titleTextareaRef.current) {
+      titleTextareaRef.current.style.height = "auto";
+      titleTextareaRef.current.style.height = `${titleTextareaRef.current.scrollHeight}px`;
+    }
+  }, [sessionTitle, selectedSession?.id]);
+
+  useEffect(() => {
+    const handleResize = () => {
+      if (titleTextareaRef.current) {
+        titleTextareaRef.current.style.height = "auto";
+        titleTextareaRef.current.style.height = `${titleTextareaRef.current.scrollHeight}px`;
+      }
+    };
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
 
   // Monitor Google Authentication state if Firebase is active
   useEffect(() => {
@@ -552,6 +575,7 @@ export default function App() {
   async function generateAISummary() {
     if (!selectedSession) return;
     setSummarizing(true);
+    setSummaryError(null);
 
     try {
       const res = await fetch("/api/generate-summary", {
@@ -566,8 +590,8 @@ export default function App() {
       });
 
       if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.error || "Failed to parse summary.");
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || "Failed to generate campaign summary.");
       }
 
       const data = await res.json();
@@ -584,7 +608,7 @@ export default function App() {
         prev.map((s) => (s.id === selectedSession.id ? updated : s))
       );
     } catch (e: any) {
-      alert(`Arcane summaries bottleneck: ${e.message}`);
+      setSummaryError(e?.message || "Failed to generate campaign summary.");
     } finally {
       setSummarizing(false);
     }
@@ -1342,13 +1366,23 @@ export default function App() {
                         id={`side-npc-${npc.key.replace(/[^a-z0-9]/g, "-")}`}
                         title={`View ${npc.name} status & relationships`}
                       >
-                        <div className="min-w-0 pr-2 flex-1">
-                          <h4 className={`font-fantasy font-bold text-xs truncate ${isSelected ? "text-red-300" : "text-zinc-200"}`}>
-                            {npc.name}
-                          </h4>
-                          <p className="text-[10px] text-zinc-550 font-mono truncate">
-                            {npc.role} · {npc.campaignStatus}
-                          </p>
+                        <div className="flex items-center gap-2.5 min-w-0 pr-2 flex-1">
+                          {npc.imageUrl && (
+                            <img
+                              src={npc.imageUrl}
+                              alt={npc.name}
+                              referrerPolicy="no-referrer"
+                              className="w-6 h-6 rounded object-cover border border-zinc-800 shrink-0"
+                            />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <h4 className={`font-fantasy font-bold text-xs truncate ${isSelected ? "text-red-300" : "text-zinc-200"}`}>
+                              {npc.name}
+                            </h4>
+                            <p className="text-[10px] text-zinc-550 font-mono truncate">
+                              {npc.role} · {npc.campaignStatus}
+                            </p>
+                          </div>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
                           <span className="font-mono tabular-nums text-[10px] text-zinc-400">
@@ -1528,16 +1562,30 @@ export default function App() {
                 id="active-session-stage"
               >
                 {/* Meta details Header banner */}
-                <div className="p-5 bg-zinc-900 border border-zinc-800 rounded-lg flex flex-col md:flex-row md:items-center justify-between gap-4 parchment-glow">
-                  <div className="space-y-1">
+                <div className="p-5 bg-zinc-900 border border-zinc-800 rounded-lg flex flex-col md:flex-row md:items-start justify-between gap-4 flex-wrap parchment-glow">
+                  <div className="space-y-1 flex-1 min-w-0 w-full">
                     <span className="text-[10px] font-mono text-red-500 tracking-widest uppercase font-bold flex items-center gap-1">
                       <Scroll className="w-3.5 h-3.5" /> ACTIVE STORY LEDGER
                     </span>
-                    <input
-                      type="text"
+                    <textarea
+                      ref={titleTextareaRef}
                       value={sessionTitle}
                       onChange={(e) => setSessionTitle(e.target.value)}
-                      className="font-fantasy font-extrabold text-xl sm:text-2xl text-zinc-100 tracking-wide bg-transparent border-b border-transparent focus:border-red-500 focus:outline-none focus:bg-zinc-950/20 px-1 transition"
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          (e.target as HTMLElement).blur();
+                        }
+                      }}
+                      onInput={(e) => {
+                        const target = e.currentTarget;
+                        target.style.height = "auto";
+                        target.style.height = `${target.scrollHeight}px`;
+                      }}
+                      rows={1}
+                      placeholder="Chapter Title..."
+                      className="w-full font-fantasy font-extrabold text-xl sm:text-2xl text-zinc-100 tracking-wide bg-transparent border-b border-transparent focus:border-red-500 focus:outline-none focus:bg-zinc-950/20 px-1 transition resize-none overflow-hidden leading-snug break-words [field-sizing:content]"
+                      id="input-active-session-title"
                     />
                     <div className="flex items-center gap-2 mt-1">
                       <Calendar className="w-3.5 h-3.5 text-zinc-500" />
@@ -1550,7 +1598,7 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="flex gap-2">
+                  <div className="flex gap-2 shrink-0 md:self-start">
                     <button
                       onClick={saveSessionChanges}
                       disabled={notesSaving}
@@ -1728,12 +1776,13 @@ export default function App() {
                         </span>
                       </div>
 
-                      <div className="pt-2">
+                      <div className="pt-2 space-y-2">
                         <button
                           onClick={generateAISummary}
                           disabled={summarizing || (!notes && !playerNotes)}
                           className="px-5 py-3 bg-red-500 hover:bg-red-600 disabled:bg-zinc-800 disabled:text-zinc-500 text-zinc-950 font-sans font-bold text-xs sm:text-sm rounded-lg transition active:scale-95 flex items-center justify-center gap-2 mx-auto cursor-pointer shadow-lg"
                           id="btn-ai-synthesize"
+                          title="Synthesizes narrative using your personal Google AI Studio free tier (gemini-4-hydrogen)"
                         >
                           {summarizing ? (
                             <>
@@ -1745,7 +1794,29 @@ export default function App() {
                             </>
                           )}
                         </button>
+                        <div className="flex items-center justify-center gap-1.5 text-[10px] font-mono text-zinc-400">
+                          <Sparkles className="w-3 h-3 text-amber-400 shrink-0" />
+                          <span>Personal Free Tier (<span className="text-amber-300 font-semibold">gemini-4-hydrogen</span>) • No prepayment credits required</span>
+                        </div>
                       </div>
+
+                      {summaryError && (
+                        <div
+                          id="synthesis-summary-error"
+                          role="alert"
+                          className="p-3 bg-red-950/40 border border-red-900/60 rounded-lg text-xs text-red-200 text-left flex items-start justify-between gap-2"
+                        >
+                          <span>{summaryError}</span>
+                          <button
+                            type="button"
+                            onClick={() => setSummaryError(null)}
+                            className="text-red-300 hover:text-white cursor-pointer shrink-0"
+                            aria-label="Dismiss error"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
 
                       <p className="text-[11px] text-zinc-500 font-sans italic">
                         Tip: Add session happenings to the DM Scribe Log or Player Journal, then synthesize to weave an epic narrative overview.
@@ -1764,6 +1835,8 @@ export default function App() {
                   onResetSummary={handleResetSummary}
                   onSaveSummary={handleSaveSummary}
                   onEstablishCanon={(decreeText) => handleAppendCanonicalDecree(selectedSession.id, decreeText)}
+                  summaryError={summaryError}
+                  onDismissSummaryError={() => setSummaryError(null)}
                 />
 
                 {/* Automation Wizard: Auto-Forge 3 Images and 1 Video from the summary */}
